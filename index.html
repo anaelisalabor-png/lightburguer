@@ -558,21 +558,42 @@ function applyProd(tipo,disp){var btn=el('pbtn-'+tipo);if(!btn)return;btn.classL
 function renderIngGrids(){renderIngGrid('burger',BING);renderIngGrid('acai',AING);}
 function renderIngGrid(tipo,ings){var g=el('ing-'+tipo+'-grid');if(!g)return;var html='';ings.forEach(function(ing){var disp=cfg.ingsDisp[tipo][ing]!==false;html+='<div class="btrow"><div style="display:flex;align-items:center;flex:1"><span class="btnome">'+(EINGS[ing]||'')+' '+ing+'</span><span class="btbadge '+(disp?'bt-off':'bt-on')+'">'+(disp?'Disponível':'Esgotado')+'</span></div><label class="tgsw" style="margin-left:10px"><input type="checkbox" '+(disp?'checked':'')+' onchange="togIng(\''+tipo+'\',\''+ing+'\',this.checked)"><span class="tgsl"></span></label></div>';});g.innerHTML=html;}
 
-function togIng(tipo,ing,disp){
-  cfg.ingsDisp[tipo][ing]=disp;
-  localStorage.setItem('nh_cfg',JSON.stringify(cfg));
+function togIng(tipo, ing, disp) {
+  // 1. Atualiza o estado local para a interface reagir na hora
+  cfg.ingsDisp[tipo][ing] = disp;
+  localStorage.setItem('nh_cfg', JSON.stringify(cfg));
   
-  // Atualiza a aba Ingredientes na Planilha via API
-  var dbItem = dbIngredientes.find(function(x){ return x['Nome do Item'] === ing; });
-  if(dbItem) {
-    apiPost({action: 'updateItem', sheetName: 'Ingredientes', id: dbItem['ID do Item'], status: disp}, function(){});
+  // 2. Busca o ingrediente na base de dados com proteção contra erros de digitação (letras maiúsculas e espaços)
+  var buscaStr = ing.toLowerCase().trim();
+  var dbItem = dbIngredientes.find(function(x) { 
+    var nomePlanilha = (x['Nome do Item'] || '').toLowerCase().trim();
+    return nomePlanilha === buscaStr; 
+  });
+
+  // 3. Se encontrar na planilha, dispara a atualização em segundo plano via API
+  if (dbItem) {
+    // Garante que vai pegar a coluna de ID independente de estar escrita "ID do Item" ou "id"
+    var idItem = dbItem['ID do Item'] !== undefined ? dbItem['ID do Item'] : dbItem['id'];
+    
+    apiPost({
+      action: 'updateItem', 
+      sheetName: 'Ingredientes', 
+      id: idItem, 
+      status: disp
+    }, function(res) {
+      if(!res.ok) console.error("Falha ao atualizar o status de " + ing + " na planilha.");
+    });
+  } else {
+    // Um aviso no console (F12) caso o nome no código esteja diferente do nome na planilha
+    console.warn("Atenção: Ingrediente '" + ing + "' não encontrado nos dados da planilha.");
   }
 
+  // 4. Re-renderiza a tela para o usuário
   renderIngGrids();
-  if(sel.burger)renderLanches('burger');
-  if(sel.acai)renderLanches('acai');
-  if(sel.combo)renderLanches('combo');
-  showToast(disp?'✅ '+ing+' disponível':'⚠️ '+ing+' esgotado');
+  if(sel.burger) renderLanches('burger');
+  if(sel.acai) renderLanches('acai');
+  if(sel.combo) renderLanches('combo');
+  showToast(disp ? '✅ ' + ing + ' disponível' : '⚠️ ' + ing + ' esgotado');
 }
 
 function renderTaxaGrid(){var g=el('taxa-bairro-grid');if(!g)return;var html='';BAIRROS.forEach(function(b){var on=cfg.taxaBairros[b]!==false;html+='<div class="btrow"><div style="display:flex;align-items:center;flex:1"><span class="btnome">📍 '+b+'</span><span class="btbadge '+(on?'bt-on':'bt-off')+'">'+(on?'R$ 2,00':'Grátis')+'</span></div><label class="tgsw" style="margin-left:10px"><input type="checkbox" '+(on?'checked':'')+' onchange="togTaxaBairro(\''+b+'\',this.checked)"><span class="tgsl"></span></label></div>';});g.innerHTML=html;}
