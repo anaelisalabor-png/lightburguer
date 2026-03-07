@@ -396,6 +396,38 @@ var BAIRROS=['Araçás','Coqueiral de Itaparica','Gaivotas','Guaranhuns','Ilha d
 var BING=['Pão','Carne','Ovo','Presunto','Queijo','Bacon','Alface','Tomate','Batata palha'];
 var AING=['Banana','Leite em pó','Leite condensado','Paçoca','Amendoim'];
 var EINGS={'Pão':'🍞','Carne':'🥩','Ovo':'🥚','Presunto':'🥓','Queijo':'🧀','Bacon':'🥓','Alface':'🥬','Tomate':'🍅','Batata palha':'🍟','Banana':'🍌','Leite em pó':'🥛','Leite condensado':'🍯','Paçoca':'🥜','Amendoim':'🥜'};
+
+// Variaveis da nova base de dados da Planilha
+var dbPratos = [];
+var dbIngredientes = [];
+
+// Funcao central de leitura (GET)
+function carregarCardapio() {
+  apiGet({action: 'getCardapio'}, function(res) {
+    if(res && res.pratos && res.ingredientes) {
+      dbPratos = res.pratos;
+      dbIngredientes = res.ingredientes;
+      syncDbToCfg();
+      applyCfg();
+    }
+  });
+}
+
+// Sincroniza a Planilha com o state visual do seu app (cfg)
+function syncDbToCfg() {
+  dbPratos.forEach(function(p){
+    var s = (p.Status === true || p.Status === 'TRUE' || p.Status === 'true');
+    if(p['Nome do Item'].indexOf('X-tudo') >= 0) cfg.burgerDisp = s;
+    if(p['Nome do Item'].indexOf('Açaí') >= 0) cfg.acaiDisp = s;
+    if(p['Nome do Item'].indexOf('Combo') >= 0) cfg.comboDisp = s;
+  });
+  dbIngredientes.forEach(function(ing){
+    var s = (ing.Status === true || ing.Status === 'TRUE' || ing.Status === 'true');
+    var cat = ing.Categoria.toLowerCase().indexOf('açaí') >= 0 ? 'acai' : 'burger';
+    if(cfg.ingsDisp[cat]) cfg.ingsDisp[cat][ing['Nome do Item']] = s;
+  });
+}
+
 function mkCfg(){var c={lojaAberta:true,burgerDisp:true,acaiDisp:true,comboDisp:true,taxaBairros:{},ingsDisp:{burger:{},acai:{}}};BAIRROS.forEach(function(b){c.taxaBairros[b]=true;});BING.forEach(function(i){c.ingsDisp.burger[i]=true;});AING.forEach(function(i){c.ingsDisp.acai[i]=true;});return c;}
 function apiGet(params,cb){
   var qs=Object.keys(params).map(function(k){return k+'='+encodeURIComponent(params[k]);}).join('&');
@@ -428,16 +460,33 @@ function loadCfg(){
   return c;
 }
 var cfg=loadCfg();
+
+// Atualiza a aba Pratos da Planilha via API
+function updatePrato(nomeBusca, status) {
+  var p = dbPratos.find(function(x){ return x['Nome do Item'].indexOf(nomeBusca) >= 0; });
+  if(p) {
+    apiPost({action: 'updateItem', sheetName: 'Pratos', id: p['ID do Item'], status: status}, function(){});
+  }
+}
+
 function saveCfg(){
   cfg.lojaAberta=el('tg-loja').checked;
-  cfg.burgerDisp=el('tg-burger').checked;
-  cfg.acaiDisp=el('tg-acai').checked;
-  cfg.comboDisp=el('tg-combo').checked;
+  
+  var nb = el('tg-burger').checked;
+  if(cfg.burgerDisp !== nb) { updatePrato('X-tudo', nb); cfg.burgerDisp = nb; }
+  
+  var na = el('tg-acai').checked;
+  if(cfg.acaiDisp !== na) { updatePrato('Açaí', na); cfg.acaiDisp = na; }
+  
+  var nc = el('tg-combo').checked;
+  if(cfg.comboDisp !== nc) { updatePrato('Combo', nc); cfg.comboDisp = nc; }
+  
   localStorage.setItem('nh_cfg',JSON.stringify(cfg));
   apiPost({action:'salvarCfg',cfg:cfg},function(){});
   applyCfg();
   showToast('✅ Configurações salvas');
 }
+
 var orders=[];
 var loadingOrders=false;
 function fetchOrders(cb){
@@ -478,7 +527,24 @@ function applyCfg(){el('loja-fechada').classList.toggle('hide',cfg.lojaAberta);e
 function applyProd(tipo,disp){var btn=el('pbtn-'+tipo);if(!btn)return;btn.classList.toggle('esg',!disp);var badge=btn.querySelector('.ebadge');if(!disp){if(!badge){var b=document.createElement('span');b.className='ebadge';b.textContent='Esgotado';btn.appendChild(b);}if(sel[tipo]){sel[tipo]=false;btn.classList.remove('sel');el('sec-'+tipo).classList.add('hide');}}else{if(badge)badge.remove();}}
 function renderIngGrids(){renderIngGrid('burger',BING);renderIngGrid('acai',AING);}
 function renderIngGrid(tipo,ings){var g=el('ing-'+tipo+'-grid');if(!g)return;var html='';ings.forEach(function(ing){var disp=cfg.ingsDisp[tipo][ing]!==false;html+='<div class="btrow"><div style="display:flex;align-items:center;flex:1"><span class="btnome">'+(EINGS[ing]||'')+' '+ing+'</span><span class="btbadge '+(disp?'bt-off':'bt-on')+'">'+(disp?'Disponível':'Esgotado')+'</span></div><label class="tgsw" style="margin-left:10px"><input type="checkbox" '+(disp?'checked':'')+' onchange="togIng(\''+tipo+'\',\''+ing+'\',this.checked)"><span class="tgsl"></span></label></div>';});g.innerHTML=html;}
-function togIng(tipo,ing,disp){cfg.ingsDisp[tipo][ing]=disp;localStorage.setItem('nh_cfg',JSON.stringify(cfg));renderIngGrids();if(sel.burger)renderLanches('burger');if(sel.acai)renderLanches('acai');if(sel.combo)renderLanches('combo');showToast(disp?'✅ '+ing+' disponível':'⚠️ '+ing+' esgotado');}
+
+function togIng(tipo,ing,disp){
+  cfg.ingsDisp[tipo][ing]=disp;
+  localStorage.setItem('nh_cfg',JSON.stringify(cfg));
+  
+  // Atualiza a aba Ingredientes na Planilha via API
+  var dbItem = dbIngredientes.find(function(x){ return x['Nome do Item'] === ing; });
+  if(dbItem) {
+    apiPost({action: 'updateItem', sheetName: 'Ingredientes', id: dbItem['ID do Item'], status: disp}, function(){});
+  }
+
+  renderIngGrids();
+  if(sel.burger)renderLanches('burger');
+  if(sel.acai)renderLanches('acai');
+  if(sel.combo)renderLanches('combo');
+  showToast(disp?'✅ '+ing+' disponível':'⚠️ '+ing+' esgotado');
+}
+
 function renderTaxaGrid(){var g=el('taxa-bairro-grid');if(!g)return;var html='';BAIRROS.forEach(function(b){var on=cfg.taxaBairros[b]!==false;html+='<div class="btrow"><div style="display:flex;align-items:center;flex:1"><span class="btnome">📍 '+b+'</span><span class="btbadge '+(on?'bt-on':'bt-off')+'">'+(on?'R$ 2,00':'Grátis')+'</span></div><label class="tgsw" style="margin-left:10px"><input type="checkbox" '+(on?'checked':'')+' onchange="togTaxaBairro(\''+b+'\',this.checked)"><span class="tgsl"></span></label></div>';});g.innerHTML=html;}
 function togTaxaBairro(bairro,on){cfg.taxaBairros[bairro]=on;localStorage.setItem('nh_cfg',JSON.stringify(cfg));renderTaxaGrid();var selB=gv('f-bairro');if(selB===bairro)atualizaTaxaBox(bairro);updateResumo();showToast(on?'🛵 Taxa ativada: '+bairro:'🎉 Grátis: '+bairro);}
 function toggleProd(tipo){var ok={burger:cfg.burgerDisp,acai:cfg.acaiDisp,combo:cfg.comboDisp};if(!ok[tipo]){showToast('⚠️ Item esgotado.');return;}sel[tipo]=!sel[tipo];el('pbtn-'+tipo).classList.toggle('sel',sel[tipo]);el('sec-'+tipo).classList.toggle('hide',!sel[tipo]);if(sel[tipo]){initLan(tipo);renderLanches(tipo);}updateResumo();}
@@ -633,7 +699,10 @@ function tryPainel(){if(painelOk){goPage('painel');return;}el('modal').classList
 function chkSenha(){if(el('isenha').value===SENHA){painelOk=true;closeModal();goPage('painel');}else{el('serr').textContent='❌ Senha incorreta.';el('isenha').value='';el('isenha').focus();}}
 function closeModal(){el('modal').classList.add('hide');}
 function sair(){painelOk=false;goPage('pedido');}
+
+// Inicializa o app com os visuais salvos e em seguida tenta sincronizar com a Planilha
 applyCfg();
+carregarCardapio();
 </script>
 </body>
 </html>
