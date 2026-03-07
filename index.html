@@ -413,18 +413,43 @@ function carregarCardapio() {
   });
 }
 
+// Função auxiliar para interpretar qualquer formato de verdadeiro/falso que a planilha enviar
+function getBoolValue(val) {
+  if (val === true) return true;
+  if (typeof val === 'string') {
+    var v = val.trim().toUpperCase();
+    if (v === 'TRUE' || v === 'VERDADEIRO' || v === 'SIM' || v === '1') return true;
+  }
+  return false;
+}
+
 // Sincroniza a Planilha com o state visual do seu app (cfg)
 function syncDbToCfg() {
   dbPratos.forEach(function(p){
-    var s = (p.Status === true || p.Status === 'TRUE' || p.Status === 'true');
-    if(p['Nome do Item'].indexOf('X-tudo') >= 0) cfg.burgerDisp = s;
-    if(p['Nome do Item'].indexOf('Açaí') >= 0) cfg.acaiDisp = s;
-    if(p['Nome do Item'].indexOf('Combo') >= 0) cfg.comboDisp = s;
+    // Trata a possibilidade do cabeçalho estar escrito "status" ou "Status"
+    var statusRaw = p.Status !== undefined ? p.Status : p.status;
+    var s = getBoolValue(statusRaw);
+    
+    // Converte para minúsculo para a busca não falhar por causa de uma letra maiúscula
+    var nome = (p['Nome do Item'] || '').toLowerCase();
+    
+    if(nome.indexOf('x-tudo') >= 0) cfg.burgerDisp = s;
+    if(nome.indexOf('açaí') >= 0 || nome.indexOf('acai') >= 0) cfg.acaiDisp = s;
+    if(nome.indexOf('combo') >= 0) cfg.comboDisp = s;
   });
+  
   dbIngredientes.forEach(function(ing){
-    var s = (ing.Status === true || ing.Status === 'TRUE' || ing.Status === 'true');
-    var cat = ing.Categoria.toLowerCase().indexOf('açaí') >= 0 ? 'acai' : 'burger';
-    if(cfg.ingsDisp[cat]) cfg.ingsDisp[cat][ing['Nome do Item']] = s;
+    var statusRaw = ing.Status !== undefined ? ing.Status : ing.status;
+    var s = getBoolValue(statusRaw);
+    
+    var cat = (ing.Categoria || '').toLowerCase();
+    var isAcai = cat.indexOf('açaí') >= 0 || cat.indexOf('acai') >= 0;
+    var targetCat = isAcai ? 'acai' : 'burger';
+    
+    if(cfg.ingsDisp[targetCat] && ing['Nome do Item']) {
+      // O nome do ingrediente precisa ser igual ao que está no array BING ou AING do código
+      cfg.ingsDisp[targetCat][ing['Nome do Item'].trim()] = s;
+    }
   });
 }
 
@@ -463,9 +488,14 @@ var cfg=loadCfg();
 
 // Atualiza a aba Pratos da Planilha via API
 function updatePrato(nomeBusca, status) {
-  var p = dbPratos.find(function(x){ return x['Nome do Item'].indexOf(nomeBusca) >= 0; });
+  var buscaStr = nomeBusca.toLowerCase();
+  var p = dbPratos.find(function(x){ 
+    return (x['Nome do Item'] || '').toLowerCase().indexOf(buscaStr) >= 0; 
+  });
+  
   if(p) {
-    apiPost({action: 'updateItem', sheetName: 'Pratos', id: p['ID do Item'], status: status}, function(){});
+    var idItem = p['ID do Item'] !== undefined ? p['ID do Item'] : p['id']; // Prevenção de erro de cabeçalho
+    apiPost({action: 'updateItem', sheetName: 'Pratos', id: idItem, status: status}, function(){});
   }
 }
 
